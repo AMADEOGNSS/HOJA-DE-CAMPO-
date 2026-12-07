@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hoja GNSS</title>
+<style>
+:root{--az:#1f4e78;--bg:#f2f5f8;--tx:#1b1f23;--bd:#cdd5dd}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--tx);padding-top:env(safe-area-inset-top)}
+header{position:sticky;top:0;z-index:5;background:var(--az);color:#fff;display:flex;align-items:center;gap:8px;padding:12px 14px}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:none;border:0;color:#fff;font-size:22px;padding:0 6px}
+main{padding:12px 12px calc(40px + env(safe-area-inset-bottom));max-width:720px;margin:auto}
+section{background:#fff;border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+section h2{font-size:15px;margin:0 0 8px;color:var(--az)}
+label{display:block;font-size:13px;margin:8px 0 0}
+input,textarea{width:100%;font-size:16px;padding:10px;border:1px solid var(--bd);border-radius:8px;margin-top:3px;background:#fff;color:var(--tx)}
+textarea{min-height:90px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+fieldset{border:0;padding:0;margin:8px 0 0}legend{font-size:13px;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.chip{margin:0}.chip input{display:none}
+.chip span{display:block;padding:10px 14px;border:1px solid var(--bd);border-radius:20px;font-size:14px;background:#fff}
+.chip input:checked+span{background:var(--az);color:#fff;border-color:var(--az)}
+button.b{background:var(--az);color:#fff;border:0;border-radius:8px;padding:12px 14px;font-size:15px;margin-top:8px}
+button.s{background:#fff;color:var(--az);border:1px solid var(--az)}
+button.d{background:#fff;color:#b00020;border:1px solid #b00020}
+.card{background:#fff;border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:10px}
+.card b{font-size:16px}.card small{color:#5b6670;display:block;margin-top:2px}
+.reg{border:1px dashed var(--bd);border-radius:8px;padding:8px;margin-top:8px}
+.hd{font-size:13px;font-weight:bold;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;display:none;z-index:9}
+.empty{text-align:center;color:#5b6670;padding:30px 10px}
+</style>
+</head>
+<body>
+<header><button id="back" hidden data-act="back">←</button><h1 id="title">Hoja de campo GNSS</h1></header>
+<main id="app"></main>
+<div id="toast"></div>
+<script>
+const KEY='gnss_hojas_v1';
+const SUP=[['tripode','Trípode'],['baston','Bastón'],['pilastra','Pilastra'],['otro','Otro']];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())};
+const nowT=()=>{const d=new Date();return p2(d.getHours())+':'+p2(d.getMinutes())};
+const native=()=>!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+let db=[],cur=null;
+try{db=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){db=[]}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('No se pudo guardar')}}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2500)}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function newRec(base){return {id:uid(),mod:Date.now(),f:Object.assign({fecha:today()},base||{}),regs:[{}]}}
+
+/* ---------- vistas ---------- */
+function route(){
+  const m=location.hash.match(/^#h=(.+)$/);
+  cur=m?db.find(r=>r.id===m[1])||null:null;
+  cur?renderForm():renderList();
+  window.scrollTo(0,0);
+}
+function renderList(){
+  $('#back').hidden=true;$('#title').textContent='Hoja de campo GNSS';
+  const l=[...db].sort((a,b)=>b.mod-a.mod);
+  $('#app').innerHTML=
+   `<button class="b" data-act="new">+ Nueva hoja</button>
+    <button class="b s" data-act="export" ${db.length?'':'disabled'}>Exportar todas (CSV)</button>`+
+   (l.length?l.map(r=>`<div class="card" style="margin-top:10px"><div data-act="open" data-id="${r.id}">
+      <b>${esc(r.f.punto||'(sin punto)')}</b>
+      <small>${esc(r.f.proyecto||'Sin proyecto')} · ${esc(r.f.fecha||'')}</small>
+      <small>${esc(r.f.tipo_levantamiento||'')} ${esc(r.f.tipo_punto||'')} · ${r.regs.length} registro(s)</small></div>
+      <div class="row"><button class="b s" data-act="dup" data-id="${r.id}">Duplicar</button>
+      <button class="b d" data-act="del" data-id="${r.id}">Eliminar</button></div></div>`).join('')
+   :`<div class="empty">No hay hojas guardadas.<br>Pulsa “Nueva hoja” para empezar.</div>`);
+}
+const inp=(n,l,t,x)=>`<label>${l}<input name="${n}" type="${t||'text'}" ${t==='number'?'step="any" inputmode="decimal"':''} ${x||''} value="${esc(cur.f[n])}"></label>`;
+const rad=(n,l,o)=>`<fieldset><legend>${l}</legend><div class="chips">${o.map(([v,t])=>`<label class="chip"><input type="radio" name="${n}" value="${v}" ${cur.f[n]===v?'checked':''}><span>${t}</span></label>`).join('')}</div></fieldset>`;
+function posBlock(k,t){
+  return `<div class="hd">${t}</div>
+  ${rad('lat_'+k+'_h','Hemisferio latitud',[['N','N'],['S','S']])}
+  <div class="row">${inp('lat_'+k,'Latitud (grados decimales)','number')}${inp('lon_'+k,'Longitud W (grados decimales)','number')}</div>
+  ${inp('alt_'+k,'Altura (m)','number')}
+  <button class="b s" data-act="gps" data-k="${k}">Usar GPS del celular</button>`;
+}
+function renderForm(){
+  $('#back').hidden=false;$('#title').textContent=cur.f.punto||'Nueva hoja';
+  $('#app').innerHTML=
+  `<section><h2>1. Encabezado</h2>${inp('codigo','Código')}${inp('proyecto','Proyecto')}${inp('contrato','Contrato')}
+    <div class="row">${inp('punto','Punto')}${inp('fecha','Fecha','date')}</div></section>
+  <section><h2>2. Tipo de levantamiento y de punto</h2>
+    ${rad('tipo_levantamiento','Tipo de levantamiento',[['Estático','Estático'],['Cinemático','Cinemático'],['Rápido estático','Rápido estático']])}
+    ${rad('tipo_punto','Tipo de punto',[['Base','Base'],['Móvil','Móvil']])}</section>
+  <section><h2>3. Equipo y operador</h2>
+    <div class="hd">Receptor</div><div class="row">${inp('receptor_marca','Marca')}${inp('receptor_modelo','Modelo')}</div>${inp('receptor_serial','Serial')}
+    <div class="hd">Antena</div><div class="row">${inp('antena_marca','Marca')}${inp('antena_modelo','Modelo')}</div>${inp('antena_serial','Serial')}
+    ${inp('operador','Operador (nombre)')}</section>
+  <section><h2>4. Registro de funcionamiento en campo</h2><div id="regs"></div>
+    <button class="b" data-act="addreg">+ Agregar registro</button></section>
+  <section><h2>5. Medición de la altura</h2>
+    ${SUP.map(([k,t])=>`<div class="hd">${t}</div><div class="row">${inp('h_'+k+'_ini','Inicio (m)','number')}${inp('h_'+k+'_fin','Final (m)','number')}</div>`).join('')}
+    ${rad('tipo_medicion','Tipo de medición',[['Inclinada','Inclinada'],['Vertical','Vertical'],['Vertical GHM007','Vertical GHM007']])}</section>
+  <section><h2>6. Posición navegada</h2>${posBlock('ini','Inicial')}${posBlock('fin','Final')}</section>
+  <section><h2>7. Observaciones</h2><textarea name="observaciones">${esc(cur.f.observaciones)}</textarea></section>
+  <button class="b" data-act="back" style="width:100%">Listo (guardado automático)</button>`;
+  renderRegs();
+}
+function renderRegs(){
+  const c=(i,k,l,t,x)=>`<label>${l}<input data-i="${i}" data-k="${k}" type="${t}" ${t==='number'?'step="any" inputmode="decimal"':''} ${x||''} value="${esc(cur.regs[i][k])}"></label>`;
+  $('#regs').innerHTML=cur.regs.map((r,i)=>`<div class="reg"><b>Registro ${i+1}</b>
+    <div class="row">${c(i,'hora','Hora','time')}<button class="b s" data-act="now" data-i="${i}" style="flex:0 0 90px">Ahora</button></div>
+    <div class="row">${c(i,'epocas','No. épocas','number')}${c(i,'gdop','GDOP','number')}</div>
+    ${c(i,'memoria','Memoria','text')}
+    <div class="row">${c(i,'bat_a','Bat. A %','number')}${c(i,'bat_b','Bat. B %','number')}${c(i,'bat_ext','Bat. EXT %','number')}</div>
+    ${cur.regs.length>1?`<button class="b d" data-act="delreg" data-i="${i}">Quitar registro</button>`:''}</div>`).join('');
+}
+
+/* ---------- eventos ---------- */
+$('#app').addEventListener('input',e=>{
+  const t=e.target;if(!cur)return;
+  if(t.dataset.k!==undefined){cur.regs[+t.dataset.i][t.dataset.k]=t.value}
+  else if(t.name){if(t.type==='radio'){if(t.checked)cur.f[t.name]=t.value}else cur.f[t.name]=t.value;
+    if(t.name==='punto')$('#title').textContent=t.value||'Nueva hoja'}
+  else return;
+  cur.mod=Date.now();save();
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act,id=b.dataset.id;
+  if(a==='new'){const r=newRec();db.push(r);save();location.hash='#h='+r.id}
+  else if(a==='open'){location.hash='#h='+id}
+  else if(a==='back'){location.hash=''}
+  else if(a==='dup'){const s=db.find(r=>r.id===id),k=['codigo','proyecto','contrato','tipo_levantamiento','receptor_marca','receptor_modelo','receptor_serial','antena_marca','antena_modelo','antena_serial','operador'],base={};
+    k.forEach(x=>base[x]=s.f[x]);const r=newRec(base);db.push(r);save();location.hash='#h='+r.id}
+  else if(a==='del'){if(confirm('¿Eliminar esta hoja? No se puede deshacer.')){db=db.filter(r=>r.id!==id);save();renderList()}}
+  else if(a==='addreg'){cur.regs.push({});save();renderRegs()}
+  else if(a==='delreg'){if(confirm('¿Quitar este registro?')){cur.regs.splice(+b.dataset.i,1);save();renderRegs()}}
+  else if(a==='now'){const i=+b.dataset.i;cur.regs[i].hora=nowT();save();renderRegs()}
+  else if(a==='gps'){gps(b.dataset.k)}
+  else if(a==='export'){exportCSV()}
+});
+async function getPos(){
+  if(native()){const G=Capacitor.registerPlugin('Geolocation');
+    try{await G.requestPermissions()}catch(e){}
+    return (await G.getCurrentPosition({enableHighAccuracy:true,timeout:30000})).coords}
+  return new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(p=>ok(p.coords),no,{enableHighAccuracy:true,timeout:30000}));
+}
+async function gps(k){
+  toast('Obteniendo posición…');
+  try{
+    const c=await getPos(),F=cur.f;
+    F['lat_'+k+'_h']=c.latitude>=0?'N':'S';
+    F['lat_'+k]=Math.abs(c.latitude).toFixed(7);
+    F['lon_'+k]=(-c.longitude).toFixed(7);
+    if(c.altitude!=null)F['alt_'+k]=c.altitude.toFixed(2);
+    cur.mod=Date.now();save();renderForm();toast('Posición cargada');
+  }catch(e){toast('No se pudo obtener el GPS')}
+}
+
+/* ---------- exportar CSV ---------- */
+const COLS=['codigo','proyecto','contrato','punto','fecha','tipo_levantamiento','tipo_punto','receptor_marca','receptor_modelo','receptor_serial','antena_marca','antena_modelo','antena_serial','operador']
+ .concat(...SUP.map(([k])=>['h_'+k+'_ini','h_'+k+'_fin']),['tipo_medicion'],
+   ...['ini','fin'].map(k=>['lat_'+k+'_h','lat_'+k,'lon_'+k+'_W','alt_'+k]),['observaciones']);
+const RK=['hora','epocas','gdop','memoria','bat_a','bat_b','bat_ext'];
+const cell=v=>{v=String(v==null?'':v).replace(/\r?\n/g,' ');return /[";]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+async function exportCSV(){
+  const n=Math.max(1,...db.map(r=>r.regs.length));
+  const head=COLS.slice();for(let i=1;i<=n;i++)RK.forEach(k=>head.push('reg'+i+'_'+k));
+  const rows=db.map(r=>{
+    const v=COLS.map(c=>r.f[c==='lon_ini_W'?'lon_ini':c==='lon_fin_W'?'lon_fin':c]);
+    for(let i=0;i<n;i++)RK.forEach(k=>v.push((r.regs[i]||{})[k]));
+    return v.map(cell).join(';')});
+  const text='\ufeff'+[head.join(';')].concat(rows).join('\r\n');
+  const name='hojas_gnss_'+today()+'.csv';
+  try{
+    if(native()){
+      const FS=Capacitor.registerPlugin('Filesystem'),SH=Capacitor.registerPlugin('Share');
+      await FS.writeFile({path:name,data:text,directory:'CACHE',encoding:'utf8'});
+      const u=await FS.getUri({path:name,directory:'CACHE'});
+      await SH.share({title:name,files:[u.uri]});
+    }else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download=name;a.click();
+    }
+  }catch(e){toast('No se pudo exportar: '+(e.message||e))}
+}
+window.addEventListener('hashchange',route);
+route();
+</script>
+</body>
+</html>
